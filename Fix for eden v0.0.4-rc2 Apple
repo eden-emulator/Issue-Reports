@@ -1,0 +1,72 @@
+## Issue
+
+The **Eden** macOS app may fail to launch due to:
+
+- Missing or incorrect dynamic libraries (`dylib`), e.g.:
+  - `libSPIRV-Tools-opt.dylib`
+  - `libsharpyuv.0.dylib`
+- Missing Qt plugins (`libqcocoa.dylib`)
+- Incorrect RPATHs preventing internal frameworks from loading
+
+Without these fixes, the terminal may show errors like:
+
+dyld: Library not loaded: @rpath/libsharpyuv.0.dylib
+qt.qpa.plugin: Could not find the Qt platform plugin "cocoa"
+
+---
+
+## Solution
+
+1. Copy all **missing dylibs** into `Eden.app/Contents/Frameworks/`.
+2. Make sure all **Qt plugins** exist in `Eden.app/Contents/PlugIns/`.
+3. Fix internal library paths with `install_name_tool`:
+   - Use `@loader_path` for internal dylibs
+   - Add RPATHs pointing to `Frameworks` and `PlugIns`
+4. Export the Qt plugin path:
+
+```
+export QT_QPA_PLATFORM_PLUGIN_PATH=/Applications/eden.app/Contents/PlugIns/platforms
+Resign the app after making modifications:
+```
+```
+codesign --force --deep --sign - /Applications/eden.app
+```
+Launch the app from Terminal to verify it works.
+
+
+
+Easy Fix :
+
+````
+#!/bin/bash
+# Setup script for Eden.app on macOS
+# Fixes rpaths, adds missing dylibs, and resigns the app
+
+APP_PATH="/Applications/eden.app"
+FRAMEWORKS="$APP_PATH/Contents/Frameworks"
+PLUGINS="$APP_PATH/Contents/PlugIns/platforms"
+EXECUTABLE="$APP_PATH/Contents/MacOS/eden"
+
+echo "1️⃣ Fixing rpaths for the executable..."
+install_name_tool -add_rpath @executable_path/../Frameworks "$EXECUTABLE" 2>/dev/null
+install_name_tool -add_rpath @executable_path/../PlugIns "$EXECUTABLE" 2>/dev/null
+
+echo "2️⃣ Fixing internal dylibs..."
+# Example for SPIRV-Tools-opt
+install_name_tool -change @rpath/libSPIRV-Tools.dylib @loader_path/libSPIRV-Tools.dylib \
+"$FRAMEWORKS/libSPIRV-Tools-opt.dylib" 2>/dev/null
+
+# Example for libwebp depending on libsharpyuv
+install_name_tool -change @rpath/libsharpyuv.0.dylib @loader_path/libsharpyuv.0.dylib \
+"$FRAMEWORKS/libwebp.7.dylib" 2>/dev/null
+
+echo "3️⃣ Checking Qt plugins..."
+export QT_QPA_PLATFORM_PLUGIN_PATH="$PLUGINS"
+
+echo "4️⃣ Resigning the app..."
+codesign --force --deep --sign - "$APP_PATH"
+
+echo "✅ Done! You should now be able to run Eden.app."
+echo "Launching test:"
+"$EXECUTABLE"
+```
